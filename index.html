@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TechDrop</title>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Instrument+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://www.paypal.com/sdk/js?client-id=AXLMXBWe2kQKN3XFijKK5oe_GLCL3xBjzFHvgFpKnfKBDtFmNO2Rr1dJFeyW0E2yG1mLI3CqkWR6oJ7&currency=EUR&locale=fr_FR"></script>
 <style>
 :root {
   --bg: #080808;
@@ -535,11 +536,46 @@ body{background:var(--bg);color:var(--text);font-family:'Instrument Sans',sans-s
   .stats-grid{grid-template-columns:1fr 1fr;}
   .form-grid,.form-grid.three{grid-template-columns:1fr;}
   .shop-section{padding:60px 20px;}
-  .shop-header{padding:16px 20px;}
+  .shop-header{padding:14px 16px;}
   .order-modal{padding:24px;}
   .om-grid{grid-template-columns:1fr;}
   .tg-grid{grid-template-columns:1fr;}
+  /* Panier mobile */
+  .cart-toggle{padding:10px 14px;font-size:0;letter-spacing:0;gap:0;}
+  .cart-toggle::before{content:'🛒';font-size:1.2rem;}
+  .cart-badge{
+    width:22px;height:22px;font-size:0.75rem;
+    background:var(--red);color:#fff;
+    position:relative;
+  }
+  .admin-link-btn{padding:8px 10px;font-size:0.72rem;}
+  .header-right{gap:8px;}
+  /* Barre panier fixe en bas sur mobile */
+  .mobile-cart-bar{
+    display:flex;
+    position:fixed;bottom:0;left:0;right:0;
+    background:var(--gold);color:#000;
+    padding:14px 20px;z-index:150;
+    align-items:center;justify-content:space-between;
+    font-family:'Syne',sans-serif;font-weight:700;
+    font-size:0.9rem;cursor:pointer;
+    box-shadow:0 -4px 20px rgba(0,0,0,0.4);
+  }
+  .mobile-cart-bar.hidden{display:none;}
+  .shop-section{padding-bottom:100px;}
 }
+@media(min-width:769px){
+  .mobile-cart-bar{display:none;}
+}
+
+/* PayPal */
+.paypal-section{margin-top:20px;border-top:1px solid var(--border);padding-top:20px;}
+.paypal-or{text-align:center;color:var(--muted);font-size:0.78rem;margin-bottom:16px;position:relative;}
+.paypal-or::before,.paypal-or::after{content:'';position:absolute;top:50%;width:42%;height:1px;background:var(--border);}
+.paypal-or::before{left:0;}.paypal-or::after{right:0;}
+#paypal-button-container{min-height:45px;}
+.paypal-info{font-size:0.75rem;color:var(--muted);text-align:center;margin-top:10px;}
+
 </style>
 </head>
 <body>
@@ -826,6 +862,12 @@ body{background:var(--bg);color:var(--text);font-family:'Instrument Sans',sans-s
         <button class="btn-om-cancel" onclick="closeOrderModal()">Annuler</button>
         <button class="btn-om-submit" onclick="submitOrder()">COMMANDER ✦</button>
       </div>
+
+      <div class="paypal-section">
+        <div class="paypal-or">ou payer directement par carte / PayPal</div>
+        <div id="paypal-button-container"></div>
+        <div class="paypal-info">🔒 Paiement sécurisé — Visa, Mastercard, PayPal acceptés</div>
+      </div>
     </div>
     <div class="success-view" id="successView">
       <div class="sv-icon">✅</div>
@@ -868,6 +910,12 @@ body{background:var(--bg);color:var(--text);font-family:'Instrument Sans',sans-s
       <button class="btn-om-submit" onclick="saveEditPhoto()">ENREGISTRER</button>
     </div>
   </div>
+</div>
+
+<!-- MOBILE CART BAR -->
+<div class="mobile-cart-bar hidden" id="mobileCartBar" onclick="toggleCart()">
+  <span>🛒 Voir mon panier</span>
+  <span id="mobileCartInfo">0 article — 0.00€</span>
 </div>
 
 <!-- TOAST -->
@@ -1443,6 +1491,7 @@ function shopAdd(id) {
     cart.push({...p, qty: 1});
   }
   updateCartBadge();
+  updateMobileCartBar();
   const btn = document.getElementById('shopadd-'+id);
   if (btn) { btn.classList.add('added'); btn.textContent = '✓ Dans le panier'; }
   showToast(`${p.emoji} ${p.name} ajouté !`);
@@ -1499,6 +1548,7 @@ function cartQty(id, d) {
   if (item.qty <= 0) cart = cart.filter(i => i.id !== id);
   if (prod && item.qty > prod.stock) { item.qty = prod.stock; showToast(`⚠️ Max: ${prod.stock} en stock`); }
   updateCartBadge();
+  updateMobileCartBar();
   renderCartPanel();
 }
 function cartRemove(id) {
@@ -1506,6 +1556,7 @@ function cartRemove(id) {
   const btn = document.getElementById('shopadd-'+id);
   if (btn) { btn.classList.remove('added'); btn.textContent = '+ Ajouter'; }
   updateCartBadge();
+  updateMobileCartBar();
   renderCartPanel();
 }
 
@@ -1519,6 +1570,7 @@ function openOrderModal() {
   document.getElementById('orderFormSection').style.display = 'block';
   document.getElementById('successView').style.display = 'none';
   document.getElementById('orderModalBg').classList.add('open');
+  setTimeout(initPayPal, 300);
 }
 function closeOrderModal() { document.getElementById('orderModalBg').classList.remove('open'); }
 function renderOMSummary() {
@@ -1537,59 +1589,17 @@ function setDelivery(mode) {
   document.getElementById('oAdresse').placeholder = mode === 'main-propre' ? 'Optionnel pour main propre' : '12 rue des Fleurs, 75001 Paris';
 }
 function submitOrder() {
-  const prenom = document.getElementById('oPrenom').value.trim();
-  const nom = document.getElementById('oNom').value.trim();
-  const email = document.getElementById('oEmail').value.trim();
-  const tel = document.getElementById('oTel').value.trim();
-  const ville = document.getElementById('oVille').value.trim();
-  const adresse = document.getElementById('oAdresse').value.trim();
-  if (!prenom||!nom) { showToast('⚠️ Prénom et nom requis'); return; }
-  if (!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast('⚠️ Email invalide'); return; }
-  if (!tel) { showToast('⚠️ Téléphone requis'); return; }
-  if (!ville) { showToast('⚠️ Ville requise'); return; }
-  if (deliveryMode === 'livraison' && !adresse) { showToast('⚠️ Adresse requise pour livraison'); return; }
-
-  const total = cart.reduce((s,i) => s+i.price*i.qty, 0);
-  const oid = nextId++;
-  save('td_next_id', nextId);
-
-  const order = {
-    id: oid,
-    client: {prenom, nom, email, telephone: tel, ville, adresse},
-    livraison: deliveryMode,
-    items: cart.map(i => ({id:i.id, name:i.name, emoji:i.emoji, qty:i.qty, price:i.price})),
-    total: total.toFixed(2),
-    date: new Date().toLocaleString('fr-FR'),
-    status: 'new'
-  };
-
-  cart.forEach(i => {
-    const p = products.find(x => x.id === i.id);
-    if (p) p.stock = Math.max(0, p.stock - i.qty);
-  });
-  save('td_products', products);
-  orders.push(order);
-  save('td_orders', orders);
-  sendTelegram(order);
-
-  document.getElementById('orderFormSection').style.display = 'none';
-  document.getElementById('successView').style.display = 'block';
-  const modeLabel = deliveryMode === 'livraison' ? 'livraison postale' : 'remise en main propre';
-  document.getElementById('successMsg').innerHTML = `
-    Merci <strong>${prenom}</strong> ! Votre commande de <strong>${total.toFixed(2)}€</strong><br>
-    a bien été enregistrée pour <strong>${modeLabel}</strong>.<br><br>
-    Vous serez contacté(e) au <strong>${tel}</strong> ou par email.<br>
-    <span style="color:var(--gold)">✦ Le vendeur a été notifié.</span>
-  `;
-  cart = [];
-  updateCartBadge();
-  renderShop();
+  if (!validateOrderForm()) return;
+  finalizeOrder('', false);
 }
 function closeSuccess() {
   closeOrderModal();
   document.getElementById('orderFormSection').style.display = 'block';
   document.getElementById('successView').style.display = 'none';
   ['oPrenom','oNom','oEmail','oTel','oVille','oAdresse'].forEach(id => document.getElementById(id).value = '');
+  // Reset PayPal so it can re-render next time
+  paypalRendered = false;
+  document.getElementById('paypal-button-container').innerHTML = '';
 }
 
 // ══════════════════════════════════════════
@@ -1604,6 +1614,135 @@ function sendTelegram(order) {
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({chat_id: tgChatId, text: msg, parse_mode:'Markdown'})
   }).catch(() => {});
+}
+
+// ══════════════════════════════════════════
+//  PAYPAL
+// ══════════════════════════════════════════
+const PAYPAL_EMAIL = 'yenzo.bgmx.fr';
+let paypalRendered = false;
+
+function initPayPal() {
+  if (paypalRendered) return;
+  if (typeof paypal === 'undefined') return;
+  paypalRendered = true;
+  paypal.Buttons({
+    style: {
+      layout: 'vertical',
+      color: 'gold',
+      shape: 'rect',
+      label: 'paypal',
+      height: 45
+    },
+    createOrder: function(data, actions) {
+      const formOk = validateOrderForm();
+      if (!formOk) return Promise.reject(new Error('Formulaire incomplet'));
+      const total = cart.reduce((s,i) => s+i.price*i.qty, 0);
+      return actions.order.create({
+        purchase_units: [{
+          payee: { email_address: PAYPAL_EMAIL },
+          amount: {
+            currency_code: 'EUR',
+            value: total.toFixed(2),
+            breakdown: {
+              item_total: { currency_code: 'EUR', value: total.toFixed(2) }
+            }
+          },
+          items: cart.map(i => ({
+            name: i.name,
+            quantity: String(i.qty),
+            unit_amount: { currency_code: 'EUR', value: i.price.toFixed(2) }
+          }))
+        }]
+      });
+    },
+    onApprove: function(data, actions) {
+      return actions.order.capture().then(function(details) {
+        finalizeOrder(details.payer.name.given_name + ' ' + details.payer.name.surname, true);
+      });
+    },
+    onError: function(err) {
+      showToast('⚠️ Erreur PayPal, réessayez ou commandez manuellement.');
+    },
+    onCancel: function() {
+      showToast('Paiement annulé.');
+    }
+  }).render('#paypal-button-container');
+}
+
+function validateOrderForm() {
+  const prenom = document.getElementById('oPrenom').value.trim();
+  const nom = document.getElementById('oNom').value.trim();
+  const email = document.getElementById('oEmail').value.trim();
+  const tel = document.getElementById('oTel').value.trim();
+  const ville = document.getElementById('oVille').value.trim();
+  const adresse = document.getElementById('oAdresse').value.trim();
+  if (!prenom||!nom) { showToast('⚠️ Prénom et nom requis'); return false; }
+  if (!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast('⚠️ Email invalide'); return false; }
+  if (!tel) { showToast('⚠️ Téléphone requis'); return false; }
+  if (!ville) { showToast('⚠️ Ville requise'); return false; }
+  if (deliveryMode === 'livraison' && !adresse) { showToast('⚠️ Adresse requise pour livraison'); return false; }
+  return true;
+}
+
+function finalizeOrder(payerName, paidByPaypal) {
+  const prenom = document.getElementById('oPrenom').value.trim();
+  const nom = document.getElementById('oNom').value.trim();
+  const email = document.getElementById('oEmail').value.trim();
+  const tel = document.getElementById('oTel').value.trim();
+  const ville = document.getElementById('oVille').value.trim();
+  const adresse = document.getElementById('oAdresse').value.trim();
+  const total = cart.reduce((s,i) => s+i.price*i.qty, 0);
+  const oid = nextId++;
+  save('td_next_id', nextId);
+  const order = {
+    id: oid,
+    client: {prenom, nom, email, telephone: tel, ville, adresse},
+    livraison: deliveryMode,
+    items: cart.map(i => ({id:i.id, name:i.name, emoji:i.emoji, qty:i.qty, price:i.price})),
+    total: total.toFixed(2),
+    date: new Date().toLocaleString('fr-FR'),
+    status: 'new',
+    paiement: paidByPaypal ? '✅ Payé via PayPal' : '⏳ Paiement à la livraison'
+  };
+  cart.forEach(i => {
+    const p = products.find(x => x.id === i.id);
+    if (p) p.stock = Math.max(0, p.stock - i.qty);
+  });
+  save('td_products', products);
+  orders.push(order);
+  save('td_orders', orders);
+  sendTelegram(order);
+  document.getElementById('orderFormSection').style.display = 'none';
+  document.getElementById('successView').style.display = 'block';
+  const modeLabel = deliveryMode === 'livraison' ? 'livraison postale' : 'remise en main propre';
+  document.getElementById('successMsg').innerHTML = `
+    Merci <strong>${prenom}</strong> ! Votre commande de <strong>${total.toFixed(2)}€</strong><br>
+    a bien été enregistrée pour <strong>${modeLabel}</strong>.<br><br>
+    ${paidByPaypal ? '✅ <strong>Paiement reçu via PayPal !</strong><br><br>' : ''}
+    Vous serez contacté(e) au <strong>${tel}</strong> ou par email.<br>
+    <span style="color:var(--gold)">✦ Le vendeur a été notifié.</span>
+  `;
+  cart = [];
+  updateCartBadge();
+  updateMobileCartBar();
+  renderShop();
+}
+
+// ══════════════════════════════════════════
+//  MOBILE CART BAR
+// ══════════════════════════════════════════
+function updateMobileCartBar() {
+  const bar = document.getElementById('mobileCartBar');
+  const info = document.getElementById('mobileCartInfo');
+  const total = cart.reduce((s,i) => s+i.price*i.qty, 0);
+  const qty = cart.reduce((s,i) => s+i.qty, 0);
+  if (qty > 0) {
+    bar.classList.remove('hidden');
+    info.textContent = `${qty} article${qty>1?'s':''} — ${total.toFixed(2)}€`;
+  } else {
+    bar.classList.add('hidden');
+  }
 }
 
 // ══════════════════════════════════════════
